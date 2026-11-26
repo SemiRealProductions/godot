@@ -3272,6 +3272,10 @@ Vector2i DisplayServerWindows::ime_get_selection() const {
 	_THREAD_SAFE_METHOD_
 
 	DisplayServerEnums::WindowID window_id = _get_focused_window_or_popup();
+	// Find focusable parent.
+	while (windows.has(window_id) && windows[window_id].no_focus && windows[window_id].transient_parent != DisplayServerEnums::INVALID_WINDOW_ID) {
+		window_id = windows[window_id].transient_parent;
+	}
 	const WindowData &wd = windows[window_id];
 	if (!wd.ime_active) {
 		return Vector2i();
@@ -3304,6 +3308,10 @@ String DisplayServerWindows::ime_get_text() const {
 	_THREAD_SAFE_METHOD_
 
 	DisplayServerEnums::WindowID window_id = _get_focused_window_or_popup();
+	// Find focusable parent.
+	while (windows.has(window_id) && windows[window_id].no_focus && windows[window_id].transient_parent != DisplayServerEnums::INVALID_WINDOW_ID) {
+		window_id = windows[window_id].transient_parent;
+	}
 	const WindowData &wd = windows[window_id];
 	if (!wd.ime_active) {
 		return String();
@@ -3323,8 +3331,13 @@ String DisplayServerWindows::ime_get_text() const {
 void DisplayServerWindows::window_set_ime_active(const bool p_active, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	WindowData &wd = windows[p_window];
+	DisplayServerEnums::WindowID window_id = p_window;
+	ERR_FAIL_COND(!windows.has(window_id));
+	// Find focusable parent.
+	while (windows.has(window_id) && windows[window_id].no_focus && windows[window_id].transient_parent != DisplayServerEnums::INVALID_WINDOW_ID) {
+		window_id = windows[window_id].transient_parent;
+	}
+	WindowData &wd = windows[window_id];
 
 	if (p_active) {
 		wd.ime_active = true;
@@ -3341,10 +3354,17 @@ void DisplayServerWindows::window_set_ime_active(const bool p_active, DisplaySer
 void DisplayServerWindows::window_set_ime_position(const Point2i &p_pos, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	WindowData &wd = windows[p_window];
+	DisplayServerEnums::WindowID window_id = p_window;
+	ERR_FAIL_COND(!windows.has(window_id));
+	Vector2 offset = windows[window_id].last_pos;
+	// Find focusable parent.
+	while (windows.has(window_id) && windows[window_id].no_focus && windows[window_id].transient_parent != DisplayServerEnums::INVALID_WINDOW_ID) {
+		window_id = windows[window_id].transient_parent;
+	}
+	offset = offset - windows[window_id].last_pos;
+	WindowData &wd = windows[window_id];
 
-	wd.im_position = p_pos;
+	wd.im_position = p_pos + offset;
 
 	HIMC himc = ImmGetContext(wd.hWnd);
 	if (himc == (HIMC) nullptr) {
@@ -4555,7 +4575,10 @@ void DisplayServerWindows::process_events() {
 
 	_THREAD_SAFE_LOCK_
 
-	bool has_touch_events = process_raw_input();
+	bool has_touch_events = true;
+	if (!disable_bulk_raw_input) {
+		has_touch_events = process_raw_input();
+	}
 
 	DisplayServerEnums::WindowID window_id = _get_focused_window_or_popup();
 	const WindowData &wd = windows[window_id];
@@ -6735,6 +6758,48 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 			_legacy_update_hdr_output_for_tracked_windows(true);
 		} break;
 
+		case WM_WINDOWPOSCHANGING: {
+			WindowData &window = windows[window_id];
+			WINDOWPOS *window_pos_params = (WINDOWPOS *)lParam;
+			bool need_off = (window.multiwindow_fs || (!window.fullscreen && window.borderless && window.maximized));
+			if (need_off && !(window_pos_params->flags & SWP_NOSIZE)) {
+				Rect2i new_window_rect = Rect2i(window_pos_params->x, window_pos_params->y, window_pos_params->cx, window_pos_params->cy);
+				new_window_rect.position -= _get_screens_origin();
+
+				int screen_id = window_get_current_screen(window_id);
+				int rq_screen = get_screen_from_rect(new_window_rect);
+
+				Size2i screen_size = screen_get_size(screen_id);
+				Point2i screen_position = screen_get_position(screen_id);
+				Vector2i off = _get_screen_expand_offset(window_get_current_screen(window_id));
+				Rect2i window_rect;
+				{
+					RECT wrect;
+					GetWindowRect(hWnd, &wrect);
+					window_rect = Rect2i(wrect.left, wrect.top, wrect.right - wrect.left - off.x, wrect.bottom - wrect.top - off.y);
+					window_rect.position -= _get_screens_origin();
+				}
+				if (window_rect.position == screen_position && window_rect.size == screen_size && screen_id != rq_screen) {
+					// External source try to move fullscreen window to another screen, adjust it to match screen size, update pre-fullscreen rect and passthrough rect if necessary.
+					Size2i new_screen_size = screen_get_size(rq_screen);
+					Point2i new_screen_position = screen_get_position(rq_screen);
+					if (window.pre_fs_valid) {
+						window.pre_fs_rect.left = window.pre_fs_rect.left - screen_position.x + new_screen_position.x;
+						window.pre_fs_rect.right = window.pre_fs_rect.right - screen_position.x + new_screen_position.x;
+						window.pre_fs_rect.top = window.pre_fs_rect.top - screen_position.y + new_screen_position.y;
+						window.pre_fs_rect.bottom = window.pre_fs_rect.bottom - screen_position.y + new_screen_position.y;
+					}
+					new_screen_position += _get_screens_origin();
+					window_pos_params->x = new_screen_position.x;
+					window_pos_params->y = new_screen_position.y;
+					window_pos_params->cx = new_screen_size.x + off.x;
+					window_pos_params->cy = new_screen_size.y + off.y;
+					window.should_update_mpass = true;
+					return 0;
+				}
+			}
+		} break;
+
 		case WM_WINDOWPOSCHANGED: {
 			WindowData &window = windows[window_id];
 
@@ -6803,6 +6868,10 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 					window.height_with_decorations = window_rect.size.height;
 
 					rect_changed = true;
+				}
+				if (window.should_update_mpass) {
+					window.should_update_mpass = false;
+					_update_window_mouse_passthrough(window_id);
 				}
 #if defined(RD_ENABLED)
 				if (window.create_completed && rendering_context && window.rendering_context_window_created) {
@@ -8088,6 +8157,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Dis
 		return;
 	}
 
+	disable_bulk_raw_input = GLOBAL_GET("input_devices/compatibility/windows/disable_raw_event_bulk_processing");
 	_register_raw_input_devices(DisplayServerEnums::INVALID_WINDOW_ID);
 
 	String appname;

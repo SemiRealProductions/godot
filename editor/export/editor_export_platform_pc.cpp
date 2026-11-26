@@ -36,7 +36,6 @@
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
-#include "core/version.h"
 #include "scene/resources/image_texture.h" // IWYU pragma: keep. Misdetection of `logo`.
 
 void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
@@ -98,35 +97,70 @@ Ref<Texture2D> EditorExportPlatformPC::get_logo() const {
 	return logo;
 }
 
+String EditorExportPlatformPC::_find_debugsymbols(const String &p_template_path) const {
+	String symbols_path = p_template_path + ".debugsymbols";
+	if (FileAccess::exists(symbols_path)) {
+		return symbols_path;
+	}
+
+	String zip_path = symbols_path + ".zip";
+	if (FileAccess::exists(zip_path)) {
+		return zip_path;
+	}
+
+	String official_zip_path = p_template_path.get_base_dir().path_join(get_official_debugsymbols_file_name(p_template_path.get_file()));
+	if (FileAccess::exists(official_zip_path)) {
+		return official_zip_path;
+	}
+
+	return String();
+}
+
+void EditorExportPlatformPC::_check_export_template_debugsymbols(const String &p_template_path, String &r_error) const {
+	if (_find_debugsymbols(p_template_path).is_empty()) {
+		r_error += vformat(TTR("Export Debug Symbols is set, but no export template .debugsymbols nor .debugsymbols.zip found for: %s"), p_template_path.get_file()) + "\n";
+	}
+}
+
 bool EditorExportPlatformPC::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
 	String err;
-	bool valid = false;
 
 	// Custom templates take precedence over official templates for each build type.
 	String arch = p_preset->get("binary_format/architecture");
-	String custom_debug = String(p_preset->get("custom_template/debug")).strip_edges();
-	String custom_release = String(p_preset->get("custom_template/release")).strip_edges();
+	String debug_template = String(p_preset->get("custom_template/debug")).strip_edges();
+	String release_template = String(p_preset->get("custom_template/release")).strip_edges();
 
-	bool dvalid;
-	if (!custom_debug.is_empty()) {
-		dvalid = FileAccess::exists(custom_debug);
-		if (!dvalid) {
-			err += vformat(TTR("Custom debug template not found: \"%s\"."), custom_debug) + "\n";
-		}
+	bool debug_valid;
+	if (debug_template.is_empty()) {
+		debug_template = find_export_template(get_template_file_name("debug", arch), &err);
+		debug_valid = !debug_template.is_empty();
 	} else {
-		dvalid = exists_export_template(get_template_file_name("debug", arch), &err);
-	}
-	bool rvalid;
-	if (!custom_release.is_empty()) {
-		rvalid = FileAccess::exists(custom_release);
-		if (!rvalid) {
-			err += vformat(TTR("Custom release template not found: \"%s\"."), custom_release) + "\n";
+		debug_valid = FileAccess::exists(debug_template);
+		if (!debug_valid) {
+			err += vformat(TTR("Custom debug template not found: \"%s\"."), debug_template) + "\n";
 		}
-	} else {
-		rvalid = exists_export_template(get_template_file_name("release", arch), &err);
 	}
 
-	valid = dvalid || rvalid;
+	bool release_valid;
+	if (release_template.is_empty()) {
+		release_template = find_export_template(get_template_file_name("release", arch), &err);
+		release_valid = !release_template.is_empty();
+	} else {
+		release_valid = FileAccess::exists(release_template);
+		if (!release_valid) {
+			err += vformat(TTR("Custom release template not found: \"%s\"."), release_template) + "\n";
+		}
+	}
+
+	int debug_symbol_mode = p_preset->get("debug/export_debug_symbols");
+	if (debug_valid && debug_symbol_mode > 0) {
+		_check_export_template_debugsymbols(debug_template, err);
+	}
+	if (release_valid && debug_symbol_mode == 2) {
+		_check_export_template_debugsymbols(release_template, err);
+	}
+
+	bool valid = debug_valid || release_valid;
 	r_missing_templates = !valid;
 
 	bool uses_s3tc_bptc = p_preset->get("texture_format/s3tc_bptc");
@@ -239,23 +273,21 @@ Error EditorExportPlatformPC::_unzip_debugsymbols(Ref<DirAccess> &p_da, const St
 bool EditorExportPlatformPC::_copy_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, Error &r_err) {
 	r_err = OK;
 
-	String sym_path = p_symbols_path + ".debugsymbols";
-	String zip_path = p_symbols_path + ".debugsymbols.zip";
-	String zip_path_full = p_symbols_path.get_base_dir().simplify_path().path_join(vformat("Godot_v%s-%s_debugsymbols_%s", GODOT_VERSION_NUMBER, GODOT_VERSION_STATUS, p_symbols_path.get_file())) + ".zip";
-
-	if (FileAccess::exists(sym_path)) {
-		r_err = p_da->copy(sym_path, p_path + ".debugsymbols");
-	} else if (FileAccess::exists(zip_path)) {
-		r_err = _unzip_debugsymbols(p_da, p_path + ".debugsymbols", p_symbols_path.get_file() + ".debugsymbols", p_symbols_path + ".debugsymbols.zip");
-	} else if (FileAccess::exists(zip_path_full)) {
-		r_err = _unzip_debugsymbols(p_da, p_path + ".debugsymbols", p_symbols_path.get_file() + ".debugsymbols", zip_path_full);
-	} else {
+	String symbols_path = _find_debugsymbols(p_symbols_path);
+	if (symbols_path.is_empty()) {
 		return false;
 	}
+
+	if (symbols_path.ends_with(".zip")) {
+		r_err = _unzip_debugsymbols(p_da, p_path + ".debugsymbols", p_symbols_path.get_file() + ".debugsymbols", symbols_path);
+	} else {
+		r_err = p_da->copy(symbols_path, p_path + ".debugsymbols");
+	}
+
 	Vector<String> exec_debug_ids = OS::get_singleton()->get_debug_build_id(p_path);
 	Vector<String> symb_debug_ids = OS::get_singleton()->get_debug_build_id(p_path + ".debugsymbols");
-	print_line("Executable debug IDs: ", exec_debug_ids);
-	print_line("Symbols debug IDs: ", symb_debug_ids);
+	print_verbose(vformat("Executable debug IDs: %s", exec_debug_ids));
+	print_verbose(vformat("Symbols debug IDs: %s", symb_debug_ids));
 	if (exec_debug_ids != symb_debug_ids) {
 		add_message(EXPORT_MESSAGE_WARNING, TTR("Prepare Templates"), vformat(TTR("Executable and symbols debug ID mismatch: %s != %s."), exec_debug_ids, symb_debug_ids));
 		return false;

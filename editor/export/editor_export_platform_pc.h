@@ -44,6 +44,8 @@ private:
 
 	int chmod_flags = -1;
 
+	String _find_debugsymbols(const String &p_template_path) const;
+	void _check_export_template_debugsymbols(const String &p_template_path, String &r_error) const;
 	Error _unzip_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, const String &p_zip_path);
 	bool _copy_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, Error &r_err);
 
