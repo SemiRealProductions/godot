@@ -75,6 +75,15 @@ also have important information on the [PR workflow](https://contributing.godote
 (with a helpful guide for Git usage), and our [Code style guidelines](https://contributing.godotengine.org/en/latest/development/engine/cpp_usage_guidelines.html)
 which all contributions need to follow.
 
+### Upstream release policy for this fork
+
+Use published official Godot stable release tags for upstream integrations,
+starting with `4.8-stable`. Fetch the `4.8` maintenance branch for review and
+compare the next stable tag against the previous release before merging.
+Development master, beta/RC tags and unreleased maintenance-branch commits
+require an explicit request. Keep the fork's custom changes when merging and
+record the exact official tag and commit in the merge description.
+
 ### Be mindful of your commits
 
 Try to make simple PRs that handle one specific topic. Just like for reporting

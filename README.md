@@ -3,8 +3,11 @@
 This fork includes the built-in FSR 3.1.6 upscaler module.
 
 The current development branch is `semi-real-engine`. This custom fork is based
-on Godot 4.8 beta, with upstream Godot master merged through `960f4db5be`.
+on the official Godot `4.8-stable` release at `6b1d9928da`.
 It includes rendering, editor, audio and core fixes alongside the upscaler.
+Future upstream updates use published stable release tags. The `upstream/4.8`
+maintenance branch is available for review; each integration is pinned to a
+published release such as `4.8-stable` or `4.8.1-stable`.
 Build, runtime and validation details are documented below and in
 [modules/fsr3/README.md](modules/fsr3/README.md).
 
@@ -161,7 +164,7 @@ revision. Both debug and release export runtimes are included for each platform.
 
 Current custom Windows builds use Vulkan with D3D12 disabled. Linux and Windows
 runtime validation are reported separately; Wine testing does not establish
-native Windows validation. These Godot 4.8 beta builds remain experimental.
+native Windows validation. These custom builds include experimental fork features.
 
 Extract the template ZIPs to a permanent location and select their debug/release
 binaries under **Custom Template** in the matching editor's export presets.
