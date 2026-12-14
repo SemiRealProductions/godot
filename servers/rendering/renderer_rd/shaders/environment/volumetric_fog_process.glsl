@@ -137,7 +137,8 @@ layout(set = 1, binding = 0, std140) uniform SDFGI {
 	uint pad4;
 
 	vec3 cascade_probe_size;
-	uint pad5;
+
+	uint fixed_center;
 
 	SDFVoxelGICascadeData cascades[SDFGI_MAX_CASCADES];
 }

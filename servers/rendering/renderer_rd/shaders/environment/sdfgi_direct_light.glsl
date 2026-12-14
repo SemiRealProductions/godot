@@ -21,11 +21,11 @@ layout(set = 0, binding = 4, std430) restrict readonly buffer DispatchData {
 dispatch_data;
 
 struct ProcessVoxel {
-	uint position; // xyz 7 bit packed, extra 11 bits for neighbors.
-	uint albedo; // rgb bits 0-15 albedo, bits 16-21 are normal bits (set if geometry exists toward that side), extra 11 bits for neighbors.
-	uint light; // rgbe8985 encoded total saved light, extra 2 bits for neighbors.
-	uint light_aniso; // 55555 light anisotropy, extra 2 bits for neighbors.
-	//total neighbors: 26
+	uint position; // Three packed coordinates, seven or eight bits each.
+	uint albedo; // RGB555 albedo in bits 0-14; six facing flags in bits 15-20.
+	uint light; // RGBE8985 encoded total saved light.
+	uint light_aniso; // 55555 light anisotropy.
+	uint neighbors; // All 26 neighbors, separate from packed voxel coordinates.
 };
 
 #ifdef MODE_PROCESS_STATIC
@@ -192,7 +192,8 @@ void main() {
 	uint voxel_position = process_voxels.data[voxel_index].position;
 
 	//keep for storing to texture
-	ivec3 positioni = ivec3((uvec3(voxel_position, voxel_position, voxel_position) >> uvec3(0, 7, 14)) & uvec3(0x7F));
+	uint position_bits = params.grid_size.x > 128.0 ? 8u : 7u;
+	ivec3 positioni = ivec3((uvec3(voxel_position) >> uvec3(0u, position_bits, position_bits * 2u)) & uvec3(uint(params.grid_size.x) - 1u));
 
 	vec3 position = vec3(positioni) + vec3(0.5);
 	position /= cascades.data[params.cascade].to_cell;
@@ -513,8 +514,8 @@ void main() {
 
 	//also fill neighbors, so light interpolation during the indirect pass works
 
-	//recover the neighbor list from the leftover bits
-	uint neighbors = (voxel_albedo >> 21) | ((voxel_position >> 21) << 11) | ((process_voxels.data[voxel_index].light >> 30) << 22) | ((process_voxels.data[voxel_index].light_aniso >> 30) << 24);
+	// Read the separate neighbor mask; eight-bit coordinates leave insufficient packing space.
+	uint neighbors = process_voxels.data[voxel_index].neighbors;
 
 	const uint max_neighbours = 26;
 	const ivec3 neighbour_positions[max_neighbours] = ivec3[](

@@ -4192,6 +4192,8 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
 
 	bool needs_sdfgi = p_environment.is_valid() && environment_get_sdfgi_enabled(p_environment);
 	bool needs_reset = sdfgi.is_valid() ? sdfgi->version != gi.sdfgi_current_version : false;
+	uint32_t probe_grid_divisions = bool(GLOBAL_GET("rendering/global_illumination/sdfgi/fixed_center_enabled")) && int(GLOBAL_GET("rendering/global_illumination/sdfgi/fixed_center_probe_divisions")) == 32 ? 32 : 16;
+	needs_reset = needs_reset || (sdfgi.is_valid() && sdfgi->probe_grid_divisions != probe_grid_divisions);
 
 	if (!needs_sdfgi || needs_reset) {
 		if (sdfgi.is_valid()) {

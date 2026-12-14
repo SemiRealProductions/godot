@@ -101,11 +101,11 @@ layout(set = 0, binding = 10, std430) restrict buffer DispatchData {
 dispatch_data;
 
 struct ProcessVoxel {
-	uint position; // xyz 7 bit packed, extra 11 bits for neighbors.
-	uint albedo; //rgb bits 0-15 albedo, bits 16-21 are normal bits (set if geometry exists toward that side), extra 11 bits for neighbors
-	uint light; //rgbe8985 encoded total saved light, extra 2 bits for neighbors
-	uint light_aniso; //55555 light anisotropy, extra 2 bits for neighbors
-	//total neighbors: 26
+	uint position; // Three packed coordinates, seven or eight bits each.
+	uint albedo; // RGB555 albedo in bits 0-14; six facing flags in bits 15-20.
+	uint light; // RGBE8985 encoded total saved light.
+	uint light_aniso; // 55555 light anisotropy.
+	uint neighbors; // All 26 neighbors, separate from packed voxel coordinates.
 };
 
 layout(set = 0, binding = 11, std430) restrict buffer writeonly ProcessVoxels {
@@ -134,11 +134,11 @@ layout(set = 0, binding = 5, std430) restrict buffer readonly DispatchData {
 dispatch_data;
 
 struct ProcessVoxel {
-	uint position; // xyz 7 bit packed, extra 11 bits for neighbors.
-	uint albedo; //rgb bits 0-15 albedo, bits 16-21 are normal bits (set if geometry exists toward that side), extra 11 bits for neighbors
-	uint light; //rgbe8985 encoded total saved light, extra 2 bits for neighbors
-	uint light_aniso; //55555 light anisotropy, extra 2 bits for neighbors
-	//total neighbors: 26
+	uint position; // Three packed coordinates, seven or eight bits each.
+	uint albedo; // RGB555 albedo in bits 0-14; six facing flags in bits 15-20.
+	uint light; // RGBE8985 encoded total saved light.
+	uint light_aniso; // 55555 light anisotropy.
+	uint neighbors; // All 26 neighbors, separate from packed voxel coordinates.
 };
 
 layout(set = 0, binding = 6, std430) restrict buffer readonly ProcessVoxels {
@@ -179,7 +179,8 @@ void main() {
 		return;
 	}
 
-	ivec3 read_pos = (ivec3(src_process_voxels.data[index].position) >> ivec3(0, 7, 14)) & ivec3(0x7F);
+	int position_bits = params.grid_size > 128 ? 8 : 7;
+	ivec3 read_pos = (ivec3(src_process_voxels.data[index].position) >> ivec3(0, position_bits, position_bits * 2)) & ivec3(params.grid_size - 1);
 	ivec3 write_pos = read_pos + params.scroll;
 
 	if (any(lessThan(write_pos, ivec3(0))) || any(greaterThanEqual(write_pos, ivec3(params.grid_size)))) {
@@ -995,7 +996,8 @@ void main() {
 	if (solid) {
 		uint index = atomicAdd(store_position_count, 1);
 		// At least do the conversion work in parallel
-		store_positions[index].position = uint(pos.x | (pos.y << 7) | (pos.z << 14));
+		int position_bits = params.grid_size > 128 ? 8 : 7;
+		store_positions[index].position = uint(pos.x | (pos.y << position_bits) | (pos.z << (position_bits * 2)));
 
 		//see around which voxels point to this one, add them to the list
 		uint bit_index = 0;
@@ -1022,16 +1024,11 @@ void main() {
 		uint facing = imageLoad(src_facing, pos).r;
 
 		store_positions[index].albedo = rgb >> 1; //store as it comes (555) to avoid precision loss (and move away the alpha bit)
-		store_positions[index].albedo |= (facing & 0x3F) << 15; // store facing in bits 15-21
-
-		store_positions[index].albedo |= neighbour_bits << 21; //store lower 11 bits of neighbors with remaining albedo
-		store_positions[index].position |= (neighbour_bits >> 11) << 21; //store 11 bits more of neighbors with position
+		store_positions[index].albedo |= (facing & 0x3F) << 15; // Store facing in bits 15-20.
 
 		store_positions[index].light = imageLoad(src_light, pos).r;
 		store_positions[index].light_aniso = imageLoad(src_light_aniso, pos).r;
-		//add neighbors
-		store_positions[index].light |= (neighbour_bits >> 22) << 30; //store 2 bits more of neighbors with light
-		store_positions[index].light_aniso |= (neighbour_bits >> 24) << 30; //store 2 bits more of neighbors with aniso
+		store_positions[index].neighbors = neighbour_bits;
 	}
 
 	groupMemoryBarrier();

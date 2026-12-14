@@ -592,6 +592,7 @@ public:
 				uint32_t albedo;
 				uint32_t static_light;
 				uint32_t static_light_aniso;
+				uint32_t neighbors;
 			};
 
 			// Buffers for indirect compute dispatch.
@@ -644,6 +645,7 @@ public:
 		RID occlusion_uniform_set;
 
 		uint32_t cascade_size = 128;
+		uint32_t probe_grid_divisions = PROBE_DIVISOR;
 
 		LocalVector<Cascade> cascades;
 
@@ -744,7 +746,7 @@ public:
 		uint32_t pad4;
 
 		float cascade_probe_size[3];
-		uint32_t pad5;
+		uint32_t fixed_center;
 
 		struct ProbeCascadeData {
 			float position[3]; //offset of (0,0,0) in world coordinates

@@ -71,7 +71,8 @@ layout(set = 0, binding = 15, std140) uniform SDFGI {
 	uint pad4;
 
 	vec3 cascade_probe_size;
-	uint pad5;
+
+	uint fixed_center;
 
 	ProbeCascadeData cascades[SDFGI_MAX_CASCADES];
 }
@@ -199,6 +200,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 	ivec3 probe_base_pos = ivec3(base_pos);
 
 	vec4 diffuse_accum = vec4(0.0);
+	float unoccluded_weight = 0.0;
 	vec3 specular_accum;
 
 	ivec3 tex_pos = ivec3(probe_base_pos.xy, int(cascade));
@@ -227,6 +229,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 		vec3 trilinear = vec3(1.0) - abs(probe_to_pos);
 		float weight = trilinear.x * trilinear.y * trilinear.z * max(0.005, dot(cam_normal, probe_dir));
+		unoccluded_weight += weight;
 
 		// Compute lightprobe occlusion
 
@@ -243,7 +246,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 			occ_pos *= sdfgi.occlusion_renormalize;
 			float occlusion = dot(textureLod(sampler3D(occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
-			weight *= max(occlusion, 0.01);
+			weight *= sdfgi.fixed_center != 0u ? occlusion : max(occlusion, 0.01);
 		}
 
 		// Compute lightprobe texture position
@@ -272,6 +275,12 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 		}
 	}
 
+	// Do not amplify the last tiny contribution from a blocked outdoor probe
+	// back to full brightness at enclosed corners. Valid interior probes retain
+	// their normal normalization; only low-confidence visibility is attenuated.
+	if (sdfgi.fixed_center != 0u) {
+		diffuse_accum.a = max(diffuse_accum.a, unoccluded_weight * 0.1);
+	}
 	if (diffuse_accum.a > 0.0) {
 		diffuse_accum.rgb /= diffuse_accum.a;
 	}
@@ -337,6 +346,10 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 			float blend_to = blend_from + 2.0;
 
 			vec3 inner_pos = cam_pos * sdfgi.cascades[cascade].to_probe;
+			if (sdfgi.fixed_center != 0u) {
+				// Blend relative to the fixed cascade bounds, not the moving camera.
+				inner_pos = (cam_pos - sdfgi.cascades[cascade].position) * sdfgi.cascades[cascade].to_probe - sdfgi.cascade_probe_size * 0.5;
+			}
 
 			float len = length(inner_pos);
 

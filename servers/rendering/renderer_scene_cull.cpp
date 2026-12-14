@@ -3339,7 +3339,13 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	if (p_reflection_probe.is_null()) {
 		//no rendering code here, this is only to set up what needs to be done, request regions, etc.
-		scene_render->sdfgi_update(p_render_buffers, p_environment, camera_position); //update conditions for SDFGI (whether its used or not)
+		// Small enclosed levels can retain a world-space GI field instead of
+		// changing voxel resolution as the viewing camera approaches a surface.
+		Vector3 sdfgi_position = camera_position;
+		if (GLOBAL_GET("rendering/global_illumination/sdfgi/fixed_center_enabled")) {
+			sdfgi_position = GLOBAL_GET("rendering/global_illumination/sdfgi/fixed_center");
+		}
+		scene_render->sdfgi_update(p_render_buffers, p_environment, sdfgi_position);
 	}
 
 	RENDER_TIMESTAMP("Update Visibility Dependencies");
